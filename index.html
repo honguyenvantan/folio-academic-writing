@@ -85,43 +85,63 @@ textarea{font-size:15px;word-break:break-all;resize:none}
 <main><header><svg width="39" height="41" viewBox="0 0 40 40" fill="none" aria-hidden="true"><path d="M2 9q9 0 16 6v21Q10 30 2 31Z" fill="#245748"/><path d="M38 9q-9 0-16 6v21q8-6 16-5Z" fill="#245748"/><path d="M20 14Q11 9 14 0Q23 4 20 14" fill="#e8673c"/><path d="M5 15l10 5m-10 1 10 5M35 15l-10 5m10 1-10 5" stroke="#fff8eb" stroke-width="1.5"/></svg>Folio</header>
 <section>
 <div class="tag"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="4" y="10" width="16" height="12" rx="3"/><path d="M7 10V7a5 5 0 0 1 10 0v3M12 15v3"/></svg>Personal study space</div>
-<h1>Unlock your study space</h1><p>Open your personal shortcut or enter your access key to continue.</p>
-<form id="unlock" autocomplete="off"><label for="key">Access key</label><input id="key" type="password" required autocomplete="off" spellcheck="false" autocapitalize="off"><button>Unlock Folio</button><div id="msg" role="status"></div></form></section>
-<small>Your key stays in this browser tab. Use Lock Folio when you finish studying.</small>
+<h1>Unlock your study space</h1>
+<form id="unlock" autocomplete="off"><label for="password">Password</label><input id="password" type="password" autocomplete="off" required spellcheck="false" autocapitalize="none" autocorrect="off"><button type="submit">Unlock Folio</button><div id="msg" role="status"></div></form></section>
+<small>Use Lock Folio when you finish studying.</small>
 </main>
-<script>(async()=>{
- const box=document.getElementById('key'),status=document.getElementById('msg'),form=document.getElementById('unlock'),button=form.querySelector('button');
- const session='folio-unlock:'+location.pathname;
- let saved='';
- if(location.hash.startsWith('#access=')){
-  saved=location.hash.slice(8);
-  history.replaceState(null,'',location.pathname);
- }else try{saved=sessionStorage.getItem(session)||''}catch{}
- async function openFolio(raw){
-  let key=raw.trim(),stage=0;
-  if(!/^[A-Za-z0-9_-]{43}$/.test(key)){status.textContent='Enter the 43-character key from your personal shortcut.';return}
-  button.disabled=true;button.textContent='Opening…';status.textContent='';
+<script>(()=>{
+ const form=document.getElementById('unlock'),box=form.querySelector('input'),status=document.getElementById('msg'),button=form.querySelector('button');
+ if(location.hash.startsWith('#access='))history.replaceState(null,'',location.pathname);
+ try{sessionStorage.removeItem('folio-unlock:'+location.pathname)}catch{}
+ const pauseId='folio-wait:'+location.pathname;
+ let attempts=0,until=0,working=false,payload=null;
+ try{until=Number(sessionStorage.getItem(pauseId))||0}catch{}
+ function refresh(){
+  const remaining=Math.ceil((until-Date.now())/1000);
+  if(remaining>0){
+   button.disabled=true;box.disabled=true;
+   status.textContent='Please wait '+remaining+' seconds before trying again.';
+   setTimeout(refresh,1000);return;
+  }
+  button.disabled=false;button.textContent='Unlock Folio';box.disabled=false;
+  if(until){until=0;status.textContent='';try{sessionStorage.removeItem(pauseId)}catch{}}
+  box.focus();
+ }
+ refresh();
+ form.addEventListener('submit',async e=>{
+  e.preventDefault();
+  if(working||until>Date.now()||!box.value)return;
+  working=true;button.disabled=true;button.textContent='Opening…';status.textContent='';
+  let stage=0;
+  const raw=new TextEncoder().encode(box.value);
+  box.value='';box.disabled=true;
   try{
-   const binary=Uint8Array.from(atob(key.replace(/-/g,'+').replace(/_/g,'/')+'='),s=>s.charCodeAt(0));
-   const secret=await crypto.subtle.importKey('raw',binary,'AES-GCM',false,['decrypt']);
+   const material=await crypto.subtle.importKey('raw',raw,'PBKDF2',false,['deriveKey']);
+   raw.fill(0);
    stage=1;
-   const res=await fetch('./folio.bin',{credentials:'omit',referrerPolicy:'no-referrer'});
-   if(!res.ok)throw Error();
-   const data=await res.arrayBuffer();
+   if(!payload){
+    const res=await fetch('./folio.bin?v=21097069563e68ec',{credentials:'omit',referrerPolicy:'no-referrer'});
+    if(!res.ok)throw Error();
+    payload=await res.arrayBuffer();
+   }
+   if(payload.byteLength!==6652056){payload=null;throw Error()}
+   stage=0;
+   const key=await crypto.subtle.deriveKey({name:'PBKDF2',hash:'SHA-256',salt:payload.slice(0,16),iterations:1200000},material,{name:'AES-GCM',length:256},false,['decrypt']);
    stage=2;
-   const packed=await crypto.subtle.decrypt({name:'AES-GCM',iv:data.slice(0,12)},secret,data.slice(12));
+   const packed=await crypto.subtle.decrypt({name:'AES-GCM',iv:payload.slice(16,28)},key,payload.slice(28));
    stage=3;
    const page=await new Response(new Blob([packed]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
-   try{sessionStorage.setItem(session,key)}catch{}
-   box.value='';
    document.open();document.write(page);document.close();
   }catch{
-   status.textContent=['Open this page over HTTPS in a current browser.','Unable to load Folio. Check the connection and try again.','That key could not open this copy. Check your personal shortcut.','Please use a browser with gzip decompression support.'][stage];
-   button.disabled=false;button.textContent='Unlock Folio';
+   raw.fill(0);
+   status.textContent=['Please use a current browser over HTTPS.','Unable to load the study space. Refresh and try again.','Incorrect password. Try again.','Please use a browser that supports gzip decompression.'][stage];
+   if(stage===2&&++attempts>=5){
+    until=Date.now()+30000;attempts=0;
+    try{sessionStorage.setItem(pauseId,String(until))}catch{}
+   }
+   working=false;button.textContent='Unlock Folio';refresh();
   }
- }
- form.addEventListener('submit',e=>{e.preventDefault();openFolio(box.value)});
- if(saved)await openFolio(saved);
+ });
 })();
 </script>
 </body></html>

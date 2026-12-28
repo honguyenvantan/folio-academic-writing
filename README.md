@@ -1,3 +1,3 @@
 # Folio
 
-A personal study space. The static page opens the encrypted content in your browser. The key is separate from the repository. Keep your private shortcut and backups off GitHub.
+A personal study space. The browser uses a password to decrypt the study materials locally. Keep personal notes, passwords, and backup files out of this repository.
